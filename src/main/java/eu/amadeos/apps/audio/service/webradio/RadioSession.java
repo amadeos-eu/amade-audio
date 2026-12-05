@@ -22,6 +22,10 @@ public final class RadioSession implements Closeable {
     private static final Logger LOG = LoggerFactory.getLogger(RadioSession.class);
     static final String USER_AGENT = "amade-audio/0.1 (amadeOS; +https://github.com/amadeos-eu/amade-audio)";
     private static final int MAX_RETRIES = 5;
+    /** Seconds of sound that must be waiting before playback starts, and again after the buffer ran dry. */
+    static final int PREBUFFER_SECONDS = 5;
+    /** Assumed while the station does not say its bitrate. */
+    private static final int DEFAULT_KBPS = 192;
 
     /** Events from the downloader thread. */
     public interface Events {
@@ -42,7 +46,7 @@ public final class RadioSession implements Closeable {
     private final String url;
     private final String codecHint;
     private final Events events;
-    private final BufferedRadioInputStream buffer = new BufferedRadioInputStream(16);
+    private final BufferedRadioInputStream buffer = new BufferedRadioInputStream(prebufferBytes(DEFAULT_KBPS));
     private final CompletableFuture<StreamCodec> codec = new CompletableFuture<>();
     private volatile Tap tap;
     private volatile boolean running = true;
@@ -109,6 +113,7 @@ public final class RadioSession implements Closeable {
                 connection = conn;
                 contentType = conn.getContentType() == null ? "" : conn.getContentType();
                 bitrate = parseInt(conn.getHeaderField("icy-br"));
+                buffer.setPrebufferBytes(prebufferBytes(bitrate > 0 ? bitrate : DEFAULT_KBPS));
                 int metaint = parseInt(conn.getHeaderField("icy-metaint"));
                 try (InputStream in = new IcyInputStream(new BufferedInputStream(conn.getInputStream()), metaint,
                         this::title)) {
@@ -192,6 +197,11 @@ public final class RadioSession implements Closeable {
             return conn;
         }
         throw new IOException("Too many redirects");
+    }
+
+    /** {@link #PREBUFFER_SECONDS} of a stream with this many kbit/s. */
+    static int prebufferBytes(int kbps) {
+        return kbps * 1000 / 8 * PREBUFFER_SECONDS;
     }
 
     private static int parseInt(String value) {
