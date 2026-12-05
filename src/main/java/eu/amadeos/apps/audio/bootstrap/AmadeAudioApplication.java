@@ -17,7 +17,7 @@ public final class AmadeAudioApplication {
     }
 
     public static void main(String[] args) {
-        AmadeApplication.launch(APP, injector -> {
+        AmadeApplication.launchSingle(APP, args, injector -> {
             // The racks are built in the presenters' constructors, at the size from the settings.
             int size = injector.getInstance(PreferencesStore.class).current().size();
             Scale.setPercent(size == AudioPreferences.AUTO ? Scale.fittingMainScreen() : size);
