@@ -94,6 +94,58 @@ class WebRadioTest {
     }
 
     @Test
+    void bufferCountsBytesAndWaitsForTheWholePrebufferAfterRunningDry() throws Exception {
+        BufferedRadioInputStream buffer = new BufferedRadioInputStream(6, 64);
+        assertTrue(buffer.push("abc".getBytes()));
+        assertTrue(buffer.push("def".getBytes()));
+        assertEquals(6, buffer.bufferedBytes());
+        assertEquals(0.5, buffer.fillLevel());
+        byte[] got = new byte[6];
+        assertEquals(3, buffer.read(got, 0, 6));
+        assertEquals(3, buffer.read(got, 3, 3));
+        assertEquals("abcdef", new String(got));
+        assertEquals(0, buffer.underruns());
+
+        // The buffer is dry: one small chunk is not enough to go on, the reader waits for six bytes again.
+        java.util.concurrent.CompletableFuture<String> next = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                byte[] b = new byte[2];
+                int n = buffer.read(b, 0, 2);
+                return new String(b, 0, n);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        for (int i = 0; i < 100 && !buffer.isPrebuffering(); i++) Thread.sleep(20);
+        assertTrue(buffer.isPrebuffering(), "the reader waits for the buffer to fill again");
+        assertTrue(buffer.push("gh".getBytes()));
+        Thread.sleep(300);
+        assertFalse(next.isDone(), "plays on after only 2 of 6 bytes");
+        assertTrue(buffer.isPrebuffering());
+        assertTrue(buffer.push("ijkl".getBytes()));
+        assertEquals("gh", next.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(1, buffer.underruns());
+        buffer.close();
+    }
+
+    @Test
+    void bufferIsFullInBytesNotChunks() {
+        BufferedRadioInputStream buffer = new BufferedRadioInputStream(4, 8);
+        assertTrue(buffer.push("abcd".getBytes()));
+        assertTrue(buffer.push("efgh".getBytes()));
+        long start = System.nanoTime();
+        assertFalse(buffer.push("i".getBytes()), "a ninth byte fits into eight");
+        assertTrue(System.nanoTime() - start >= java.util.concurrent.TimeUnit.SECONDS.toNanos(4));
+        buffer.close();
+    }
+
+    @Test
+    void prebufferIsFiveSecondsOfTheStream() {
+        assertEquals(200_000, RadioSession.prebufferBytes(320));
+        assertEquals(80_000, RadioSession.prebufferBytes(128));
+    }
+
+    @Test
     void favoritesTakeOverDzRadio() throws Exception {
         Path dz = dir.resolve("channels.json");
         Files.writeString(dz, """
